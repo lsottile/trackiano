@@ -10,6 +10,7 @@ function loadForwarder({
   responseBody = { status: 'created' },
   startedAt = '1770000000',
   gmailReturnsBytes = false,
+  text = 'Se realizó un pago exitoso de 20,27 USD en Artista de Café',
 } = {}) {
   const createdTriggers = [];
   const deletedTriggers = [];
@@ -23,7 +24,6 @@ function loadForwarder({
     TAKENOS_EMAIL_SENDER: 'notifications@takenos.com',
   };
   if (startedAt) scriptProperties.TRACKIANO_STARTED_AT = startedAt;
-  const text = 'Se realizó un pago exitoso de 20,27 USD en Artista de Café';
   const messageBody = gmailReturnsBytes
     ? [...Buffer.from(text)].map((byte) => byte > 127 ? byte - 256 : byte)
     : Buffer.from(text).toString('base64url');
@@ -151,6 +151,38 @@ test('leaves a Gmail message in place when Trackiano rejects it', () => {
   assert.equal(requests.length, 1);
   assert.deepEqual(trashedMessages, []);
 });
+
+for (const { responseCode, responseBody, shouldTrash } of [
+  { responseCode: 201, responseBody: { status: 'created' }, shouldTrash: true },
+  { responseCode: 200, responseBody: { status: 'duplicate' }, shouldTrash: true },
+  { responseCode: 202, responseBody: { status: 'pending' }, shouldTrash: true },
+  { responseCode: 422, responseBody: { error: 'Not a Takenos purchase email' }, shouldTrash: false },
+  { responseCode: 500, responseBody: { error: 'Unable to ingest notification' }, shouldTrash: false },
+  { responseCode: 202, responseBody: { status: 'ignored' }, shouldTrash: false },
+]) {
+  test(`QR email cleanup requires acceptance: ${responseCode} ${responseBody.status ?? 'error'}`, () => {
+    const qrText = [
+      'Pago QR',
+      '✅ Pago exitoso',
+      'Pagaste 33.300 ARS',
+      'A EL MIRADOR',
+      'Fecha 22/11/2026 21:35',
+      'Tipo de cambio 1 USD = 1.749,10 ARS',
+      'Se debitaron de tu USD 19,03 USD',
+    ].join('\n');
+    const { context, requests, trashedMessages } = loadForwarder({
+      responseCode, responseBody, text: qrText,
+    });
+
+    context.forwardTakenosEmails();
+
+    assert.equal(requests.length, 1);
+    assert.equal(JSON.parse(requests[0].options.payload).text, qrText);
+    assert.deepEqual(trashedMessages, shouldTrash
+      ? [{ userId: 'me', messageId: 'gmail-message-1' }]
+      : []);
+  });
+}
 
 test('searches only for Takenos messages received after the integration was installed', () => {
   const { context, listCalls } = loadForwarder();

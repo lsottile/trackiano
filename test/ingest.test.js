@@ -11,6 +11,29 @@ const sample = {
   body: 'Se realizó un pago exitoso de 20,27 USD en ARTISTA DE CAFE',
   id: '0|com.takenos.app|42|null|10234',
 };
+const qrEmail = {
+  id: 'qr-message-1',
+  from: 'Takenos <notifications@takenos.com>',
+  subject: 'Pago QR',
+  text: [
+    'TAKENOS',
+    'Pago QR',
+    '✅ Pago exitoso',
+    'Pagaste',
+    '33.300 ARS',
+    'A',
+    'EL MIRADOR',
+    'Fecha',
+    '22/11/2026 21:35',
+    'Tipo de cambio',
+    '1 USD = 1.749,10 ARS',
+    'Se debitaron de tu USD',
+    '19,03 USD',
+    'ID Transacción',
+    '7b496f01-5300-4896-bd8b-59e1a7f2e6c7',
+    'Ingresando a la App podrás ver mas detalles del pago realizado.',
+  ].join('\n'),
+};
 
 async function withServer(overrides, run) {
   const server = createIngestServer({
@@ -188,6 +211,179 @@ test('creates a USD expense from the current Takenos card payment email', async 
     ingestId: 'takenos:email:18f0a1b2c3d4e5f8',
   }]);
 });
+
+for (const { name, text, amount } of [
+  { name: 'wrapped fields', text: qrEmail.text, amount: 19.03 },
+  {
+    name: 'adjacent fields',
+    text: qrEmail.text
+      .replace('A\nEL MIRADOR', 'A\tEL MIRADOR')
+      .replace('Se debitaron de tu USD\n19,03 USD', 'Se debitaron de tu USD\t19,03 USD'),
+    amount: 19.03,
+  },
+  {
+    name: 'CRLF and nonbreaking whitespace',
+    text: qrEmail.text.replaceAll(' ', '\u00a0').replaceAll('\n', '\r\n'),
+    amount: 19.03,
+  },
+  {
+    name: 'blank lines between fields',
+    text: qrEmail.text.replaceAll('\n', '\n\n'),
+    amount: 19.03,
+  },
+  {
+    name: 'thousands separators',
+    text: qrEmail.text.replace('19,03 USD', '1.234,56 USD'),
+    amount: 1234.56,
+  },
+]) {
+  test(`creates a QR expense using only the labeled USD debit: ${name}`, async () => {
+    const written = [];
+    await withServer({
+      takenosEmailSender: 'notifications@takenos.com',
+      findActiveMerchantMapping: async (merchant) => {
+        assert.equal(merchant, 'EL MIRADOR');
+        return { id: 'mapping-1', merchant, budgetId: 'food' };
+      },
+      createExpenseIfNew: async (expense) => {
+        written.push(expense);
+        return { created: true, expenseId: 'expense-1' };
+      },
+    }, async (url) => {
+      const response = await postEmail(url, { ...qrEmail, text });
+      assert.equal(response.status, 201);
+      assert.deepEqual(await response.json(), { status: 'created' });
+    });
+    assert.deepEqual(written, [{
+      description: 'EL MIRADOR',
+      amount,
+      budgetId: 'food',
+      ingestId: 'takenos:email:qr-message-1',
+    }]);
+  });
+}
+
+for (const { name, text } of [
+  { name: 'missing merchant field', text: qrEmail.text.replace('A\nEL MIRADOR\n', '') },
+  { name: 'empty merchant', text: qrEmail.text.replace('EL MIRADOR', '') },
+  {
+    name: 'missing USD debit',
+    text: qrEmail.text.replace('Se debitaron de tu USD\n19,03 USD\n', ''),
+  },
+  { name: 'ARS debit', text: qrEmail.text.replace('19,03 USD', '19,03 ARS') },
+  { name: 'zero debit', text: qrEmail.text.replace('19,03 USD', '0,00 USD') },
+  { name: 'negative debit', text: qrEmail.text.replace('19,03 USD', '-19,03 USD') },
+  { name: 'malformed debit', text: qrEmail.text.replace('19,03 USD', '19.03 USD') },
+  { name: 'malformed thousands', text: qrEmail.text.replace('19,03 USD', '1.23,45 USD') },
+  { name: 'extra decimals', text: qrEmail.text.replace('19,03 USD', '19,039 USD') },
+  { name: 'missing QR marker', text: qrEmail.text.replace('Pago QR\n', '') },
+  { name: 'missing success marker', text: qrEmail.text.replace('✅ Pago exitoso\n', '') },
+  { name: 'failed payment', text: qrEmail.text.replace('✅ Pago exitoso', '❌ Pago fallido') },
+  { name: 'pending payment', text: qrEmail.text.replace('✅ Pago exitoso', 'Pago pendiente') },
+]) {
+  test(`rejects a QR receipt without writing: ${name}`, async () => {
+    let storageCalls = 0;
+    const unexpectedStorageCall = async () => { storageCalls += 1; };
+    await withServer({
+      takenosEmailSender: 'notifications@takenos.com',
+      findActiveMerchantMapping: unexpectedStorageCall,
+      createExpenseIfNew: unexpectedStorageCall,
+      createPendingIngestionIfNew: unexpectedStorageCall,
+    }, async (url) => {
+      const response = await postEmail(url, { ...qrEmail, text });
+      assert.equal(response.status, 422);
+      assert.deepEqual(await response.json(), { error: 'Not a Takenos purchase email' });
+    });
+    assert.equal(storageCalls, 0);
+  });
+}
+
+test('ignores a QR receipt from an unsupported sender before accessing storage', async () => {
+  let storageCalls = 0;
+  await withServer({
+    takenosEmailSender: 'notifications@takenos.com',
+    findActiveMerchantMapping: async () => { storageCalls += 1; },
+  }, async (url) => {
+    const response = await postEmail(url, { ...qrEmail, from: 'other@example.com' });
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), {
+      status: 'ignored', reason: 'unsupported_source',
+    });
+  });
+  assert.equal(storageCalls, 0);
+});
+
+test('deduplicates a QR email using its stable email ingest ID', async () => {
+  const written = [];
+  const seenIds = new Set();
+  await withServer({
+    takenosEmailSender: 'notifications@takenos.com',
+    createExpenseIfNew: async (expense) => {
+      if (seenIds.has(expense.ingestId)) return { created: false, expenseId: null };
+      seenIds.add(expense.ingestId);
+      written.push(expense);
+      return { created: true, expenseId: 'expense-1' };
+    },
+  }, async (url) => {
+    const first = await postEmail(url, qrEmail);
+    assert.equal(first.status, 201);
+    assert.deepEqual(await first.json(), { status: 'created' });
+    const repeated = await postEmail(url, qrEmail);
+    assert.equal(repeated.status, 200);
+    assert.deepEqual(await repeated.json(), { status: 'duplicate' });
+  });
+  assert.deepEqual(written, [{
+    description: 'EL MIRADOR',
+    amount: 19.03,
+    budgetId: 'food',
+    ingestId: 'takenos:email:qr-message-1',
+  }]);
+});
+
+test('saves an unknown QR merchant with its USD debit before requesting a category', async () => {
+  const events = [];
+  const pending = { id: 'pending-qr-1', merchant: 'EL MIRADOR', status: 'pending' };
+  await withServer({
+    takenosEmailSender: 'notifications@takenos.com',
+    findActiveMerchantMapping: async () => null,
+    createPendingIngestionIfNew: async (purchase) => {
+      events.push({ saved: purchase });
+      return { created: true, row: pending };
+    },
+    requestMerchantSelection: async (row) => { events.push({ prompted: row }); },
+  }, async (url) => {
+    const response = await postEmail(url, qrEmail);
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { status: 'pending' });
+  });
+  assert.deepEqual(events, [{
+    saved: {
+      ingestId: 'takenos:email:qr-message-1',
+      merchant: 'EL MIRADOR',
+      description: 'EL MIRADOR',
+      amount: 19.03,
+    },
+  }, { prompted: pending }]);
+});
+
+for (const knownMerchant of [true, false]) {
+  test(`returns an error when QR ${knownMerchant ? 'expense' : 'pending'} persistence fails`, async () => {
+    let prompts = 0;
+    const failPersistence = async () => { throw new Error('Storage unavailable'); };
+    await withServer({
+      takenosEmailSender: 'notifications@takenos.com',
+      findActiveMerchantMapping: async () => knownMerchant ? { budgetId: 'food' } : null,
+      createExpenseIfNew: failPersistence,
+      createPendingIngestionIfNew: failPersistence,
+      requestMerchantSelection: async () => { prompts += 1; },
+    }, async (url) => {
+      const response = await postEmail(url, qrEmail);
+      assert.equal(response.status, 500);
+      assert.deepEqual(await response.json(), { error: 'Unable to ingest notification' });
+    });
+    assert.equal(prompts, 0);
+  });
+}
 
 test('ignores email from a sender other than the configured Takenos address', async () => {
   let writes = 0;
