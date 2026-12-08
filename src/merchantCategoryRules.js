@@ -25,7 +25,7 @@ const rules = Object.freeze([
     brandPrefixes: Object.freeze(['FARMACITY']),
   }),
   Object.freeze({
-    budgetName: 'Lodging',
+    budgetName: 'Travel',
     tokens: Object.freeze(['HOTEL', 'HOSTEL', 'AIRBNB']),
     brandPrefixes: Object.freeze(['AIRBNB']),
   }),
