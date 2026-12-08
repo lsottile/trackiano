@@ -7,10 +7,10 @@ const budgets = [
   { id: 'coffee', name: 'Coffee & Snacks' },
   { id: 'groceries', name: 'Groceries' },
   { id: 'health', name: 'Health' },
-  { id: 'lodging', name: 'Lodging' },
   { id: 'restaurants', name: 'Restaurants' },
   { id: 'subscriptions', name: 'Subscriptions' },
   { id: 'transport', name: 'Transport' },
+  { id: 'travel', name: 'Travel' },
 ];
 
 test('maps approved merchant variants to live budget names', () => {
@@ -30,9 +30,9 @@ test('maps approved merchant variants to live budget names', () => {
     ['FARMACIA CENTRAL', 'health'],
     ['Farmacity 123', 'health'],
     ['DRUGSTORE NORTE', 'health'],
-    ['Hotel Central', 'lodging'],
-    ['HOSTEL WORLD', 'lodging'],
-    ['AIRBNB * HM42', 'lodging'],
+    ['Hotel Central', 'travel'],
+    ['HOSTEL WORLD', 'travel'],
+    ['AIRBNB * HM42', 'travel'],
     ['NETFLIX.COM', 'subscriptions'],
     ['SPOTIFY P123', 'subscriptions'],
   ];
