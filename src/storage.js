@@ -35,6 +35,7 @@ const STORAGE_METHODS = [
   'createExpenseIfNew',
   'createIngestedExpenseAndGetTotalToday',
   'createIncome',
+  'deleteIncome',
 ];
 
 export function createStorage({ postgresRepository } = {}) {
@@ -87,3 +88,4 @@ export const createExpenseIfNew = (...args) => callApplicationStorage('createExp
 export const createIngestedExpenseAndGetTotalToday = (...args) =>
   callApplicationStorage('createIngestedExpenseAndGetTotalToday', args);
 export const createIncome = (...args) => callApplicationStorage('createIncome', args);
+export const deleteIncome = (...args) => callApplicationStorage('deleteIncome', args);

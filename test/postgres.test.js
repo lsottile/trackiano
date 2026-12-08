@@ -226,6 +226,32 @@ test('changes or soft-deletes only the owners exact expense', async () => {
   assert.deepEqual(updates[1].params, [expenseId, userId]);
 });
 
+test('soft-deletes only the owners exact active income', async () => {
+  const incomeId = '44444444-4444-4444-4444-444444444444';
+  const database = fakeDatabase((sql) => {
+    if (sql.startsWith('UPDATE incomes')) return { rows: [], rowCount: 1 };
+  });
+  const repository = createPostgresRepository(database, { telegramUserId: 42 });
+
+  await repository.deleteIncome(incomeId);
+
+  const update = database.calls.find(({ sql }) => sql.startsWith('UPDATE incomes'));
+  assert.match(update.sql, /SET deleted_at = now\(\), updated_at = now\(\)/);
+  assert.match(update.sql, /WHERE id = \$1 AND user_id = \$2 AND deleted_at IS NULL/);
+  assert.deepEqual(update.params, [incomeId, userId]);
+  assert.equal(database.calls.some(({ sql }) => sql.includes('expenses')), false);
+});
+
+test('fails to delete an income that is missing, foreign, or already deleted', async () => {
+  const incomeId = '44444444-4444-4444-4444-444444444444';
+  const database = fakeDatabase((sql) => {
+    if (sql.startsWith('UPDATE incomes')) return { rows: [], rowCount: 0 };
+  });
+  const repository = createPostgresRepository(database, { telegramUserId: 42 });
+
+  await assert.rejects(repository.deleteIncome(incomeId), /Income not found/);
+});
+
 test('marks only the owners active expense extraordinary and excludes it from consumption', async () => {
   const database = fakeDatabase((sql) => {
     if (sql.startsWith('UPDATE expenses')) return { rows: [], rowCount: 1 };
