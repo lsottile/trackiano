@@ -10,7 +10,7 @@ const rules = Object.freeze([
     brandPrefixes: Object.freeze(['PEDIDOSYA']),
   }),
   Object.freeze({
-    budgetName: 'Coffee & Snacks',
+    budgetName: 'Coffee',
     tokens: Object.freeze(['COFFEE', 'CAFE', 'CAFETERIA', 'STARBUCKS']),
     brandPrefixes: Object.freeze(['STARBUCKS']),
   }),
