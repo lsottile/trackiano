@@ -453,6 +453,93 @@ test('low confidence and provider failures reply safely without an expense write
   }
 });
 
+function expenseDependenciesThatMustNotRun(calls) {
+  return {
+    findBudgetId: async () => { calls.push('explicit'); return 'budget-id'; },
+    findLearnedBudget: async () => { calls.push('learned'); return null; },
+    getBudgets: async () => { calls.push('budgets'); return []; },
+    inferCategory: async () => { calls.push('provider'); return []; },
+    selectTopCandidate: () => { calls.push('select'); return null; },
+    createExpenseAndGetTotalToday: async () => {
+      calls.push('expense');
+      return { expenseId: '11111111-1111-1111-1111-111111111111', totalToday: 0 };
+    },
+  };
+}
+
+test('records an income keyword message as income without any expense path', async () => {
+  for (const [text, description] of [
+    ['4150 sueldo', 'Sueldo'],
+    ['4150 Salary December', 'Salary December'],
+    ['4150 sueldo | Travel', 'Sueldo'],
+  ]) {
+    const calls = [];
+    const incomes = [];
+    const replies = [];
+    await handleExpenseMessage({
+      message: { text },
+      reply: async (...args) => replies.push(args),
+    }, {
+      ...expenseDependenciesThatMustNotRun(calls),
+      createIncome: async (income) => { incomes.push(income); return 'income-id'; },
+    });
+
+    assert.deepEqual(calls, [], text);
+    assert.deepEqual(incomes, [{ description, amount: 4150 }], text);
+    assert.deepEqual(replies, [[`✓ Income recorded: $4150.00 · ${description}`]], text);
+  }
+});
+
+test('keeps the expense path when an income keyword is not the first description word', async () => {
+  const calls = [];
+  const incomes = [];
+  await handleExpenseMessage({ message: { text: '30 regalo sueldo' }, reply: async () => {} }, {
+    findLearnedBudget: async () => { calls.push('learned'); return { id: 'gifts-id', name: 'Gifts' }; },
+    createExpenseAndGetTotalToday: async (expense) => {
+      calls.push(`expense:${expense.description}`);
+      return { expenseId: '11111111-1111-1111-1111-111111111111', totalToday: 30 };
+    },
+    createIncome: async (income) => { incomes.push(income); return 'income-id'; },
+  });
+
+  assert.deepEqual(calls, ['learned', 'expense:Regalo sueldo']);
+  assert.deepEqual(incomes, []);
+});
+
+test('rejects a non-positive income amount without writing anything', async () => {
+  for (const text of ['0 sueldo', '-50 salary', '0.001 income']) {
+    const calls = [];
+    const incomes = [];
+    const replies = [];
+    await handleExpenseMessage({
+      message: { text },
+      reply: async (message) => replies.push(message),
+    }, {
+      ...expenseDependenciesThatMustNotRun(calls),
+      createIncome: async (income) => { incomes.push(income); return 'income-id'; },
+    });
+
+    assert.deepEqual(calls, [], text);
+    assert.deepEqual(incomes, [], text);
+    assert.deepEqual(replies, ['Income amount must be greater than 0.'], text);
+  }
+});
+
+test('reports an income write failure with a coarse event and a generic reply', async () => {
+  const reports = [];
+  const replies = [];
+  await handleExpenseMessage({
+    message: { text: '4150 sueldo' },
+    reply: async (message) => replies.push(message),
+  }, {
+    createIncome: async () => { throw new Error('secret'); },
+    reportOperation: (report) => reports.push(report),
+  });
+
+  assert.deepEqual(reports, [{ operation: 'income_write', outcome: 'failure' }]);
+  assert.deepEqual(replies, ['Something went wrong, try again.']);
+});
+
 test('deletes the exact Telegram expense through its inline button', async () => {
   const expenseId = '11111111-1111-1111-1111-111111111111';
   const deleted = [];

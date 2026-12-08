@@ -452,6 +452,17 @@ export function createPostgresRepository(database, {
       return createdExpense.id;
     },
 
+    async createIncome({ description, amount, now = new Date() }) {
+      const userId = await getUserId();
+      const result = await database.query(
+        `INSERT INTO incomes (user_id, description, amount, income_date)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id`,
+        [userId, description, roundMoney(amount), formatDateInTimeZone(now, timeZone)],
+      );
+      return result.rows[0]?.id ?? '';
+    },
+
     async findActiveMerchantMapping(merchant) {
       const userId = await getUserId();
       const result = await database.query(

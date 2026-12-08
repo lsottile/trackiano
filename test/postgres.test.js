@@ -68,6 +68,28 @@ test('creates a cent-rounded expense on the app-local calendar date', async () =
   }), expenseId);
 });
 
+test('creates a cent-rounded income for the owner on the app-local calendar date', async () => {
+  const incomeId = '44444444-4444-4444-4444-444444444444';
+  const database = fakeDatabase((sql, params) => {
+    if (sql.startsWith('INSERT INTO incomes')) {
+      assert.match(sql, /\(user_id, description, amount, income_date\)/);
+      assert.deepEqual(params, [userId, 'Sueldo', 4150.01, '2026-07-19']);
+      return { rows: [{ id: incomeId }], rowCount: 1 };
+    }
+  });
+  const repository = createPostgresRepository(database, {
+    telegramUserId: 42,
+    timeZone: 'America/Guatemala',
+  });
+
+  assert.equal(await repository.createIncome({
+    description: 'Sueldo',
+    amount: 4150.005,
+    now: new Date('2026-07-20T05:30:00.000Z'),
+  }), incomeId);
+  assert.equal(database.calls.some(({ sql }) => sql.includes('expenses')), false);
+});
+
 test('marks a lowercase investments category extraordinary at persistence', async () => {
   const database = fakeDatabase((sql, params) => {
     if (sql.startsWith('INSERT INTO expenses')) {

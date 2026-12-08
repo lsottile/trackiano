@@ -31,16 +31,17 @@ test('real PostgreSQL enforces ownership, cents, soft deletion, and atomic claim
       '003_category_inference_rules.sql',
       '004_takenos_ingestion.sql',
       '005_extraordinary_expenses.sql',
+      '006_incomes.sql',
     ]);
     assert.deepEqual(await runMigrations(database, { directory }), []);
     const protectedTables = await database.query(
       `SELECT relname FROM pg_class
        WHERE relname IN ('users', 'budgets', 'expenses', 'user_settings',
                          'category_inference_rules', 'merchant_mappings',
-                         'pending_ingestions')
+                         'pending_ingestions', 'incomes')
          AND relrowsecurity = true`,
     );
-    assert.equal(protectedTables.rows.length, 7);
+    assert.equal(protectedTables.rows.length, 8);
     const clientPrivileges = await database.query(
       `SELECT has_table_privilege('anon', 'category_inference_rules', 'SELECT') AS anon_select,
               has_table_privilege('authenticated', 'category_inference_rules', 'INSERT') AS authenticated_insert`,

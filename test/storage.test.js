@@ -20,6 +20,7 @@ test('exposes the PostgreSQL feature methods', async () => {
       markExpenseExtraordinary: async (...args) => calls.push(['extraordinary', ...args]),
       getRecentExpenses: async (...args) => calls.push(['recent', ...args]),
       createIngestedExpenseAndGetTotalToday: async (...args) => calls.push(['ingested', ...args]),
+      createIncome: async (...args) => calls.push(['income', ...args]),
     },
   });
 
@@ -28,11 +29,13 @@ test('exposes the PostgreSQL feature methods', async () => {
   await storage.markExpenseExtraordinary('expense');
   await storage.getRecentExpenses(20, { maxAmount: 100 });
   await storage.createIngestedExpenseAndGetTotalToday({ ingestId: 'takenos:1' });
+  await storage.createIncome({ description: 'Sueldo', amount: 4150 });
   assert.deepEqual(calls, [
     ['find', 'a'.repeat(64)],
     ['change', 'expense', 'budget'],
     ['extraordinary', 'expense'],
     ['recent', 20, { maxAmount: 100 }],
     ['ingested', { ingestId: 'takenos:1' }],
+    ['income', { description: 'Sueldo', amount: 4150 }],
   ]);
 });
