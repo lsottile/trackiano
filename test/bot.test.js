@@ -7,8 +7,10 @@ import {
   createIngestedExpenseNotifier,
   decodeExtraordinaryExpenseCallback,
   decodeExpenseCallback,
+  decodeIncomeCallback,
   decodeMerchantCallback,
   encodeExpenseCallback,
+  encodeIncomeCallback,
   encodeMerchantCallback,
   handleBudget,
   handleDashboardCommand,
@@ -16,6 +18,7 @@ import {
   handleWeeklyAverage,
   processPendingExpense,
   registerExpenseActionHandlers,
+  registerIncomeActionHandlers,
   registerMerchantMappingHandlers,
   registerExtraordinaryExpenseConfirmationHandlers,
   startBot,
@@ -467,7 +470,8 @@ function expenseDependenciesThatMustNotRun(calls) {
   };
 }
 
-test('records an income keyword message as income without any expense path', async () => {
+test('records an income keyword message as income with its delete button and no expense path', async () => {
+  const incomeId = '44444444-4444-4444-4444-444444444444';
   for (const [text, description] of [
     ['4150 sueldo', 'Sueldo'],
     ['4150 Salary December', 'Salary December'],
@@ -481,12 +485,36 @@ test('records an income keyword message as income without any expense path', asy
       reply: async (...args) => replies.push(args),
     }, {
       ...expenseDependenciesThatMustNotRun(calls),
-      createIncome: async (income) => { incomes.push(income); return 'income-id'; },
+      createIncome: async (income) => { incomes.push(income); return incomeId; },
     });
 
     assert.deepEqual(calls, [], text);
     assert.deepEqual(incomes, [{ description, amount: 4150 }], text);
-    assert.deepEqual(replies, [[`✓ Income recorded: $4150.00 · ${description}`]], text);
+    assert.deepEqual(replies, [[
+      `✓ Income recorded: $4150.00 · ${description}`,
+      {
+        reply_markup: {
+          inline_keyboard: [[{
+            text: 'Eliminar',
+            callback_data: encodeIncomeCallback('delete', incomeId),
+          }]],
+        },
+      },
+    ]], text);
+  }
+});
+
+test('confirms an income without a delete button when no income id is returned', async () => {
+  for (const missingId of ['', null, undefined]) {
+    const replies = [];
+    await handleExpenseMessage({
+      message: { text: '4150 sueldo' },
+      reply: async (...args) => replies.push(args),
+    }, {
+      createIncome: async () => missingId,
+    });
+
+    assert.deepEqual(replies, [['✓ Income recorded: $4150.00 · Sueldo']], String(missingId));
   }
 });
 
@@ -538,6 +566,87 @@ test('reports an income write failure with a coarse event and a generic reply', 
 
   assert.deepEqual(reports, [{ operation: 'income_write', outcome: 'failure' }]);
   assert.deepEqual(replies, ['Something went wrong, try again.']);
+});
+
+test('encodes income callback data below Telegrams 64-byte limit', () => {
+  const incomeId = '44444444-4444-4444-4444-444444444444';
+  const data = encodeIncomeCallback('delete', incomeId);
+  assert.ok(Buffer.byteLength(data) <= 64);
+  assert.deepEqual(decodeIncomeCallback(data), { action: 'delete', incomeId });
+});
+
+test('rejects malformed income callback data and keeps expense callbacks separate', () => {
+  const id = '44444444-4444-4444-4444-444444444444';
+  const valid = encodeIncomeCallback('delete', id);
+  assert.equal(decodeIncomeCallback(valid.replace(/^in\./, 'ex.')), null);
+  assert.equal(decodeIncomeCallback(encodeIncomeCallback('recategorize', id)), null);
+  assert.equal(decodeIncomeCallback(`${valid}.extra`), null);
+  assert.equal(decodeIncomeCallback('in.delete.not-an-id'), null);
+  assert.equal(decodeIncomeCallback('in.delete'), null);
+  assert.equal(decodeIncomeCallback(''), null);
+  assert.equal(decodeIncomeCallback(encodeExpenseCallback('delete', id)), null);
+  assert.equal(decodeExpenseCallback(valid), null);
+});
+
+test('soft-deletes the exact Telegram income through its inline button', async () => {
+  const incomeId = '44444444-4444-4444-4444-444444444444';
+  const deleted = [];
+  const replies = [];
+  let answered = false;
+  const composer = new Composer();
+  registerIncomeActionHandlers(composer, {
+    deleteIncome: async (id) => deleted.push(id),
+  });
+  const callbackQuery = { data: encodeIncomeCallback('delete', incomeId) };
+
+  await composer.middleware()({
+    update: { callback_query: callbackQuery },
+    callbackQuery,
+    answerCallbackQuery: async () => { answered = true; },
+    reply: async (message) => replies.push(message),
+  }, () => assert.fail('income delete callback must short-circuit'));
+
+  assert.equal(answered, true);
+  assert.deepEqual(deleted, [incomeId]);
+  assert.deepEqual(replies, ['Ingreso eliminado ✓']);
+});
+
+test('reports income delete failures with a coarse event and a Spanish retry reply', async () => {
+  const reports = [];
+  const replies = [];
+  const composer = new Composer();
+  registerIncomeActionHandlers(composer, {
+    deleteIncome: async () => { throw new Error('secret'); },
+    reportOperation: async (report) => {
+      reports.push(report);
+      throw new Error('reporter unavailable');
+    },
+  });
+  const data = encodeIncomeCallback('delete', '44444444-4444-4444-4444-444444444444');
+  await composer.middleware()({
+    update: { callback_query: { data } }, callbackQuery: { data },
+    answerCallbackQuery: async () => {}, reply: async (message) => replies.push(message),
+  }, () => assert.fail('callback must short-circuit'));
+
+  assert.deepEqual(reports, [{ operation: 'income_delete', outcome: 'failure' }]);
+  assert.deepEqual(replies, ['No pude eliminar ese ingreso. Probá de nuevo.']);
+});
+
+test('passes non-income callbacks to the next handler without deleting', async () => {
+  const composer = new Composer();
+  registerIncomeActionHandlers(composer, {
+    deleteIncome: async () => assert.fail('must not delete an income'),
+  });
+  const data = encodeExpenseCallback('delete', '11111111-1111-1111-1111-111111111111');
+  let forwarded = false;
+
+  await composer.middleware()({
+    update: { callback_query: { data } }, callbackQuery: { data },
+    answerCallbackQuery: async () => assert.fail('must not answer a foreign callback'),
+    reply: async () => assert.fail('must not reply to a foreign callback'),
+  }, () => { forwarded = true; });
+
+  assert.equal(forwarded, true);
 });
 
 test('deletes the exact Telegram expense through its inline button', async () => {

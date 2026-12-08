@@ -463,6 +463,16 @@ export function createPostgresRepository(database, {
       return result.rows[0]?.id ?? '';
     },
 
+    async deleteIncome(incomeId) {
+      const userId = await getUserId();
+      const result = await database.query(
+        `UPDATE incomes SET deleted_at = now(), updated_at = now()
+         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+        [incomeId, userId],
+      );
+      if (result.rowCount !== 1) throw new Error(`Income not found: ${incomeId}`);
+    },
+
     async findActiveMerchantMapping(merchant) {
       const userId = await getUserId();
       const result = await database.query(

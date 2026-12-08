@@ -19,6 +19,7 @@ import {
   getPeriodSpent,
   createBudget,
   deleteExpense,
+  deleteIncome,
   markExpenseExtraordinary,
   findLearnedBudget,
   recategorizeExpenseAndLearn,
@@ -118,6 +119,28 @@ function expenseActionKeyboard(expenseId, { isExtraordinary = false } = {}) {
     });
   }
   return { reply_markup: { inline_keyboard: [buttons] } };
+}
+
+export function encodeIncomeCallback(action, incomeId) {
+  return ["in", action, encodeId(incomeId)].join(".");
+}
+
+export function decodeIncomeCallback(data) {
+  const [prefix, action, income, ...extra] = data.split(".");
+  if (prefix !== "in" || action !== "delete" || extra.length || !income) return null;
+  const incomeId = decodeId(income);
+  return incomeId ? { action, incomeId } : null;
+}
+
+function incomeActionKeyboard(incomeId) {
+  return {
+    reply_markup: {
+      inline_keyboard: [[{
+        text: "Eliminar",
+        callback_data: encodeIncomeCallback("delete", incomeId),
+      }]],
+    },
+  };
 }
 
 export function encodeExtraordinaryExpenseCallback(action, confirmationId) {
@@ -334,6 +357,25 @@ export function registerExpenseActionHandlers(composer, {
   });
 }
 
+export function registerIncomeActionHandlers(composer, {
+  deleteIncome: removeIncome = deleteIncome,
+  reportOperation = defaultOperationReporter,
+} = {}) {
+  return composer.on("callback_query:data", async (ctx, next) => {
+    const callback = decodeIncomeCallback(ctx.callbackQuery.data);
+    if (!callback) return next();
+    await ctx.answerCallbackQuery?.();
+
+    try {
+      await removeIncome(callback.incomeId);
+    } catch {
+      await reportFailure(reportOperation, "income_delete");
+      return ctx.reply("No pude eliminar ese ingreso. Probá de nuevo.");
+    }
+    return ctx.reply("Ingreso eliminado ✓");
+  });
+}
+
 export function registerExtraordinaryExpenseConfirmationHandlers(composer, {
   createExpenseAndGetTotalToday: writeExpense = createExpenseAndGetTotalToday,
   reportOperation = defaultOperationReporter,
@@ -370,6 +412,7 @@ bot.use((ctx, next) => {
   return next();
 });
 registerExpenseActionHandlers(bot);
+registerIncomeActionHandlers(bot);
 registerExtraordinaryExpenseConfirmationHandlers(bot);
 registerMerchantMappingHandlers(bot);
 
@@ -532,13 +575,16 @@ export async function handleExpenseMessage(ctx, {
 
     if (isIncomeDescription(description)) {
       if (amount <= 0) return ctx.reply("Income amount must be greater than 0.");
+      let incomeId;
       try {
-        await saveIncome({ description, amount });
+        incomeId = await saveIncome({ description, amount });
       } catch {
         await reportFailure(reportOperation, "income_write");
         return ctx.reply("Something went wrong, try again.");
       }
-      return ctx.reply(`✓ Income recorded: $${formatMoney(amount)} · ${description}`);
+      const confirmation = `✓ Income recorded: $${formatMoney(amount)} · ${description}`;
+      if (!incomeId) return ctx.reply(confirmation);
+      return ctx.reply(confirmation, incomeActionKeyboard(incomeId));
     }
 
     let budgetId;
