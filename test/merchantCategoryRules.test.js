@@ -4,7 +4,7 @@ import test from 'node:test';
 import { findMerchantFamilyBudget } from '../src/merchantCategoryRules.js';
 
 const budgets = [
-  { id: 'coffee', name: 'Coffee & Snacks' },
+  { id: 'coffee', name: 'Coffee' },
   { id: 'groceries', name: 'Groceries' },
   { id: 'health', name: 'Health' },
   { id: 'restaurants', name: 'Restaurants' },
