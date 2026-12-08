@@ -192,3 +192,19 @@ test('migration 005 backfills active Investments expenses for their owner', asyn
   assert.match(sql, /e\.deleted_at IS NULL/i);
   assert.match(sql, /lower\(b\.name\) = 'investments'/i);
 });
+
+test('migration 006 creates an owner-scoped, locked-down incomes table', async () => {
+  const sql = await readFile('migrations/006_incomes.sql', 'utf8');
+
+  assert.match(sql, /CREATE TABLE incomes \(/i);
+  assert.match(sql, /id UUID PRIMARY KEY DEFAULT gen_random_uuid\(\)/i);
+  assert.match(sql, /user_id UUID NOT NULL REFERENCES users\(id\) ON DELETE CASCADE/i);
+  assert.match(sql, /description TEXT NOT NULL/i);
+  assert.match(sql, /amount NUMERIC\(12,2\) NOT NULL CHECK \(amount > 0\)/i);
+  assert.match(sql, /income_date DATE NOT NULL/i);
+  assert.match(sql, /deleted_at TIMESTAMPTZ,/i);
+  assert.match(sql, /ON incomes \(user_id, income_date\)\s+WHERE deleted_at IS NULL/i);
+  assert.match(sql, /ALTER TABLE incomes ENABLE ROW LEVEL SECURITY/i);
+  assert.match(sql, /REVOKE ALL ON incomes FROM anon/i);
+  assert.match(sql, /REVOKE ALL ON incomes FROM authenticated/i);
+});

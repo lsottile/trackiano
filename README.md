@@ -11,6 +11,7 @@ Send a message with the format:
 {description} {amount} | {category}
 ```
 Examples: `coffee 50`, `hotel 50 Travel and Lodging`, `snack 5 | Category 2`.
+Income: `4150 salary` — when the first description word is `sueldo`, `salary`, `ingreso`, or `income` (case- and accent-insensitive), the message is recorded as income instead of an expense, skipping category inference. The amount must be greater than 0.
 Amounts use finite decimal syntax only; comma decimals, hexadecimal, binary, and exponent forms are rejected. Use the literal `|` delimiter for numeric-suffixed categories or whenever an explicit boundary is clearer. Ambiguous undelimited numeric suffixes fail closed.
 
 When category is omitted, the bot normalizes the current description with NFKC, trims/collapses whitespace, lowercases it, and hashes it with SHA-256. A same-user learned correction is checked locally first. Fingerprints are pseudonymous and are never logged or sent as history. On a miss, one OpenRouter request uses current description/amount, the current PostgreSQL category allowlist, and static bilingual guidance, with an 8-second maximum and no retry. Low-confidence results write nothing and return complete resend examples only when the reply is at most 4,096 JavaScript UTF-16 units; otherwise they use a generic safe response.

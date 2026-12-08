@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { Api, Bot, Composer } from "grammy";
 import { inferCategory, selectTopCandidate } from "./inferCategory.js";
 import { parseMessage } from "./parseMessage.js";
+import { isIncomeDescription } from "./income.js";
 import { fingerprintDescription } from "./descriptionFingerprint.js";
 import {
   buildLowConfidenceReply,
@@ -26,6 +27,7 @@ import {
   markPendingIngestionProcessed,
   cancelPendingIngestion,
   saveMerchantMapping,
+  createIncome,
 } from "./storage.js";
 import { formatMoney, roundMoney } from "./money.js";
 import { getPeriodStart, daysUntilPayday } from "./pay.js";
@@ -520,12 +522,24 @@ export async function handleExpenseMessage(ctx, {
   inferCategory: categorize = inferCategory,
   selectTopCandidate: selectCandidate = selectTopCandidate,
   createExpenseAndGetTotalToday: writeExpense = createExpenseAndGetTotalToday,
+  createIncome: saveIncome = createIncome,
   reportOperation = defaultOperationReporter,
 } = {}) {
   try {
     const parsed = parseMessage(ctx.message.text);
     const { description, category } = parsed;
     const amount = roundMoney(parsed.amount);
+
+    if (isIncomeDescription(description)) {
+      if (amount <= 0) return ctx.reply("Income amount must be greater than 0.");
+      try {
+        await saveIncome({ description, amount });
+      } catch {
+        await reportFailure(reportOperation, "income_write");
+        return ctx.reply("Something went wrong, try again.");
+      }
+      return ctx.reply(`✓ Income recorded: $${formatMoney(amount)} · ${description}`);
+    }
 
     let budgetId;
     let inferredCategoryName = null;
