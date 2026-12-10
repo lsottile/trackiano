@@ -23,6 +23,7 @@ const CARD_PAYMENT_EMAIL_AMOUNT = /Se debitaron:\s*\$\s*(\d{1,3}(?:\.\d{3})*,\d{
 const CARD_PAYMENT_EMAIL_MERCHANT = /Comercio:\s*([^\r\n]+)/iu;
 const QR_PAYMENT_EMAIL_AMOUNT = /^Se debitaron de tu USD\s+(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})\s+USD$/mu;
 const QR_PAYMENT_EMAIL_MERCHANT = /^A(?: |\n)([^\n]+)\nFecha(?: |\n)/mu;
+const TRANSFER_EMAIL_RECIPIENT = /^Hacia(?: |\n)([^\n]+)\nNúmero de cuenta(?: |\n)/mu;
 
 export function parseTakenosPurchase({ title, body }) {
   if (!title.startsWith(PURCHASE_TITLE_PREFIX)) return null;
@@ -120,6 +121,16 @@ function parseTakenosEmailPurchase({ text }) {
     return parseTakenosPurchase({
       title: PURCHASE_TITLE_PREFIX,
       body: `Se realizó un pago exitoso de ${amount} USD en ${merchant}`,
+    });
+  }
+  if (/^Enviaste dinero$/mu.test(qrText)) {
+    if (!/^(?:✅ *)?Envío realizado$/mu.test(qrText)) return null;
+    const amount = qrText.match(QR_PAYMENT_EMAIL_AMOUNT)?.[1];
+    const recipient = qrText.match(TRANSFER_EMAIL_RECIPIENT)?.[1];
+    if (!amount || !recipient) return null;
+    return parseTakenosPurchase({
+      title: PURCHASE_TITLE_PREFIX,
+      body: `Se realizó un pago exitoso de ${amount} USD en Enviaste dinero a ${recipient}`,
     });
   }
   const legacyMatch = text.match(PURCHASE_EMAIL_BODY);
