@@ -38,6 +38,31 @@ const qrEmail = {
     'Ingresando a la App podrás ver mas detalles del pago realizado.',
   ].join('\n'),
 };
+const transferEmail = {
+  id: 'transfer-message-1',
+  from: 'Takenos <notifications@takenos.com>',
+  subject: 'Enviaste dinero',
+  text: [
+    'TAKENOS',
+    'Enviaste dinero',
+    '✅ Envío realizado',
+    'Se enviaron',
+    '50.000 ARS',
+    'Fecha',
+    '09/12/2026 12:20',
+    'Hacia',
+    'Jane,doe',
+    'Número de cuenta',
+    '0000000000000000000001',
+    'Tipo de cambio',
+    '1 USD = 1.730 ARS',
+    'Se debitaron de tu USD',
+    '28,90 USD',
+    'ID Transacción',
+    '00000000-0000-4000-8000-000000000001',
+    'Ingresando a la App podrás ver mas detalles del envío realizado.',
+  ].join('\n'),
+};
 
 async function withServer(overrides, run) {
   const server = createIngestServer({
@@ -571,6 +596,50 @@ test('saves an unknown QR merchant with its USD debit before requesting a catego
     },
   }, { prompted: pending }]);
 });
+
+test('saves a Takenos transfer as an expense named after its recipient', async () => {
+  const saved = [];
+  await withServer({
+    takenosEmailSender: 'notifications@takenos.com',
+    findActiveMerchantMapping: async () => null,
+    createPendingIngestionIfNew: async (purchase) => {
+      saved.push(purchase);
+      return { created: true, row: { id: 'pending-transfer-1', status: 'pending' } };
+    },
+  }, async (url) => {
+    const response = await postEmail(url, transferEmail);
+    assert.equal(response.status, 202);
+    assert.deepEqual(await response.json(), { status: 'pending' });
+  });
+  assert.deepEqual(saved, [{
+    ingestId: 'takenos:email:transfer-message-1',
+    merchant: 'ENVIASTE DINERO A JANE,DOE',
+    description: 'Enviaste dinero a Jane,doe',
+    amount: 28.9,
+  }]);
+});
+
+for (const { name, text } of [
+  { name: 'missing success marker', text: transferEmail.text.replace('✅ Envío realizado\n', '') },
+  { name: 'failed transfer', text: transferEmail.text.replace('✅ Envío realizado', '❌ Envío fallido') },
+  { name: 'missing recipient', text: transferEmail.text.replace('Hacia\nJane,doe\n', '') },
+  { name: 'ARS debit', text: transferEmail.text.replace('28,90 USD', '28,90 ARS') },
+]) {
+  test(`rejects a Takenos transfer without writing: ${name}`, async () => {
+    let storageCalls = 0;
+    const unexpectedStorageCall = async () => { storageCalls += 1; };
+    await withServer({
+      takenosEmailSender: 'notifications@takenos.com',
+      findActiveMerchantMapping: unexpectedStorageCall,
+      createIngestedExpenseAndGetTotalToday: unexpectedStorageCall,
+      createPendingIngestionIfNew: unexpectedStorageCall,
+    }, async (url) => {
+      const response = await postEmail(url, { ...transferEmail, text });
+      assert.equal(response.status, 422);
+    });
+    assert.equal(storageCalls, 0);
+  });
+}
 
 for (const knownMerchant of [true, false]) {
   test(`returns an error when QR ${knownMerchant ? 'expense' : 'pending'} persistence fails`, async () => {
