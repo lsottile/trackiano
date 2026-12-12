@@ -770,3 +770,53 @@ test('flows an optional ingest id through the shared expense insert', async () =
     ingestId: 'takenos:notification-42',
   }), expenseId);
 });
+
+test('reads the latest active salary date for the owner, or null without one', async () => {
+  const database = fakeDatabase((sql) => {
+    if (sql.includes('FROM incomes')) return { rows: [{ salary_date: '2026-12-11' }], rowCount: 1 };
+  });
+  const repository = createPostgresRepository(database, { telegramUserId: 42 });
+
+  assert.equal(await repository.getLatestSalaryDate(), '2026-12-11');
+  const salaryQuery = database.calls.find(({ sql }) => sql.includes('FROM incomes'));
+  assert.deepEqual(salaryQuery.params, [userId]);
+  assert.match(salaryQuery.sql, /deleted_at IS NULL/);
+  assert.match(salaryQuery.sql, /IN \('sueldo', 'salary'\)/);
+
+  const empty = createPostgresRepository(fakeDatabase((sql) => {
+    if (sql.includes('FROM incomes')) return { rows: [{ salary_date: null }], rowCount: 1 };
+  }), { telegramUserId: 42 });
+  assert.equal(await empty.getLatestSalaryDate(), null);
+});
+
+test('reads budget progress from a salary date and maps money values', async () => {
+  const database = fakeDatabase((sql) => {
+    if (sql.includes('AS budget_spent')) {
+      return {
+        rows: [{ name: 'Coffee', amount: '150.00', budget_spent: '15.10', total_budget: '2100.00', total_spent: '210.45' }],
+        rowCount: 1,
+      };
+    }
+  });
+  const repository = createPostgresRepository(database, { telegramUserId: 42 });
+
+  assert.deepEqual(await repository.getBudgetProgress(budgetId, '2026-12-11'), {
+    budgetName: 'Coffee',
+    budgetAmount: 150,
+    budgetSpent: 15.1,
+    totalBudget: 2100,
+    totalSpent: 210.45,
+  });
+  const progressQuery = database.calls.find(({ sql }) => sql.includes('AS budget_spent'));
+  assert.deepEqual(progressQuery.params, [userId, budgetId, '2026-12-11']);
+  assert.match(progressQuery.sql, /is_extraordinary = FALSE AND lower\(t\.name\) <> 'investments'/);
+});
+
+test('budget progress formats a Date period start in the app time zone and returns null for a missing budget', async () => {
+  const database = fakeDatabase();
+  const repository = createPostgresRepository(database, { telegramUserId: 42, timeZone: 'America/Guatemala' });
+
+  assert.equal(await repository.getBudgetProgress(budgetId, new Date('2026-12-07T05:00:00.000Z')), null);
+  const progressQuery = database.calls.find(({ sql }) => sql.includes('AS budget_spent'));
+  assert.equal(progressQuery.params[2], '2026-12-06');
+});

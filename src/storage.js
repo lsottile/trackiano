@@ -4,6 +4,8 @@ const STORAGE_METHODS = [
   'findBudgetId',
   'getBudgets',
   'getPeriodSpent',
+  'getLatestSalaryDate',
+  'getBudgetProgress',
   'getExpensesInRange',
   'getMonthlyExpenses',
   'getMonthlyExpenseDetails',
@@ -56,6 +58,8 @@ function callApplicationStorage(method, args) {
 export const findBudgetId = (...args) => callApplicationStorage('findBudgetId', args);
 export const getBudgets = (...args) => callApplicationStorage('getBudgets', args);
 export const getPeriodSpent = (...args) => callApplicationStorage('getPeriodSpent', args);
+export const getLatestSalaryDate = (...args) => callApplicationStorage('getLatestSalaryDate', args);
+export const getBudgetProgress = (...args) => callApplicationStorage('getBudgetProgress', args);
 export const getExpensesInRange = (...args) => callApplicationStorage('getExpensesInRange', args);
 export const getMonthlyExpenses = (...args) => callApplicationStorage('getMonthlyExpenses', args);
 export const getMonthlyExpenseDetails = (...args) => callApplicationStorage('getMonthlyExpenseDetails', args);

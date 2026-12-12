@@ -306,6 +306,7 @@ test('classifies an obvious merchant family without prompting', async () => {
     expenseId: 'expense-1',
     description: 'UBER-PAY',
     amount: 12.5,
+    budgetId: 'transport',
     budgetName: 'Transport',
     totalToday: 32.5,
   }]);

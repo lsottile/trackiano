@@ -6,6 +6,9 @@ import {
   createMerchantSelectionPromptSender,
   createIngestedExpenseNotifier,
   createTimedMessageHandler,
+  formatBudgetProgress,
+  readBudgetProgressLines,
+  resolvePeriodStart,
   decodeExtraordinaryExpenseCallback,
   decodeExpenseCallback,
   decodeIncomeCallback,
@@ -24,6 +27,8 @@ import {
   registerExtraordinaryExpenseConfirmationHandlers,
   startBot,
 } from '../src/bot.js';
+
+const noBudgetProgress = async () => '';
 
 test('timed message handler logs Telegram queue lag and handler duration', async () => {
   const clock = [10_500, 12_000];
@@ -147,6 +152,7 @@ test('logs a Telegram expense rounded to cents with the abbreviated extraordinar
     reply: async (...args) => replies.push(args),
   }, {
     findBudgetId: async () => '11111111-1111-1111-1111-111111111111',
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async (expense) => {
       writes.push(expense);
       return {
@@ -186,6 +192,7 @@ test('marks Investments regardless of capitalization extraordinary without confi
     reply: async (...args) => replies.push(args),
   }, {
     findBudgetId: async () => '11111111-1111-1111-1111-111111111111',
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async (expense) => {
       writes.push(expense);
       return { expenseId: '22222222-2222-2222-2222-222222222222', totalToday: 0 };
@@ -210,6 +217,7 @@ test('asks before persisting a non-Investments expense above the extraordinary s
   const replies = [];
   const composer = new Composer();
   registerExtraordinaryExpenseConfirmationHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async (expense) => {
       writes.push(expense);
       return { expenseId: '22222222-2222-2222-2222-222222222222', totalToday: 0 };
@@ -255,6 +263,7 @@ test('persists a confirmed ordinary expense without marking it extraordinary', a
   const replies = [];
   const composer = new Composer();
   registerExtraordinaryExpenseConfirmationHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async (expense) => {
       writes.push(expense);
       return { expenseId: '22222222-2222-2222-2222-222222222222', totalToday: 151 };
@@ -333,6 +342,7 @@ test('explicit category skips learned lookup and provider inference', async () =
     findBudgetId: async (name) => { calls.push(`explicit:${name}`); return 'travel-id'; },
     findLearnedBudget: async () => calls.push('learned'),
     inferCategory: async () => calls.push('provider'),
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async (expense) => {
       calls.push(`write:${expense.budgetId}`);
       return { expenseId: '11111111-1111-1111-1111-111111111111', totalToday: 50 };
@@ -348,6 +358,7 @@ test('learned hit skips provider and uses the shared success reply', async () =>
     findLearnedBudget: async (fingerprint) => { calls.push(`learned:${fingerprint}`); return { id: 'food-id', name: 'Food' }; },
     getBudgets: async () => { calls.push('budgets'); return []; },
     inferCategory: async () => { calls.push('provider'); return []; },
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async (expense) => {
       calls.push(`write:${expense.budgetId}`);
       return { expenseId: '11111111-1111-1111-1111-111111111111', totalToday: 10 };
@@ -364,6 +375,7 @@ test('learned miss falls through to one ranked provider call and writes the top 
     findLearnedBudget: async () => { calls.push('learned'); return null; },
     getBudgets: async () => { calls.push('budgets'); return [{ id: 'transport-id', name: 'Transport' }]; },
     inferCategory: async () => { calls.push('provider'); return [{ budgetId: 'transport-id', categoryName: 'Transport', confidence: 0.7, reason: 'hidden' }]; },
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async (expense) => {
       calls.push(`write:${expense.budgetId}`);
       return { expenseId: '11111111-1111-1111-1111-111111111111', totalToday: 20 };
@@ -407,6 +419,7 @@ test('reports only coarse failure enums and ignores reporter failures', async ()
       operation: 'expense_write',
       dependencies: {
         findLearnedBudget: async () => ({ id: 'private-id', name: 'Private category' }),
+        readBudgetProgressLines: noBudgetProgress,
         createExpenseAndGetTotalToday: async () => { throw new Error('secret'); },
       },
     },
@@ -471,6 +484,7 @@ test('low confidence and provider failures reply safely without an expense write
       findLearnedBudget: async () => null,
       getBudgets: async () => [{ id: 'one', name: 'Travel and Lodging' }, { id: 'two', name: 'Travel' }],
       inferCategory: provider,
+      readBudgetProgressLines: noBudgetProgress,
       createExpenseAndGetTotalToday: async () => { writes += 1; },
       reportOperation: () => {},
     });
@@ -487,6 +501,7 @@ function expenseDependenciesThatMustNotRun(calls) {
     getBudgets: async () => { calls.push('budgets'); return []; },
     inferCategory: async () => { calls.push('provider'); return []; },
     selectTopCandidate: () => { calls.push('select'); return null; },
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async () => {
       calls.push('expense');
       return { expenseId: '11111111-1111-1111-1111-111111111111', totalToday: 0 };
@@ -547,6 +562,7 @@ test('keeps the expense path when an income keyword is not the first description
   const incomes = [];
   await handleExpenseMessage({ message: { text: '30 regalo sueldo' }, reply: async () => {} }, {
     findLearnedBudget: async () => { calls.push('learned'); return { id: 'gifts-id', name: 'Gifts' }; },
+    readBudgetProgressLines: noBudgetProgress,
     createExpenseAndGetTotalToday: async (expense) => {
       calls.push(`expense:${expense.description}`);
       return { expenseId: '11111111-1111-1111-1111-111111111111', totalToday: 30 };
@@ -794,6 +810,7 @@ test('renders an unknown merchant prompt from all current live budgets', async (
 test('sends an ingested expense confirmation with its action buttons', async () => {
   const sent = [];
   const notify = createIngestedExpenseNotifier({
+    readBudgetProgressLines: noBudgetProgress,
     ownerId: 42,
     sendMessage: async (...args) => { sent.push(args); },
   });
@@ -910,6 +927,7 @@ test('selects a live budget and confirms one pending expense with its daily tota
   const events = [];
   const composer = new Composer();
   registerMerchantMappingHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     getPendingIngestion: async () => ({
       id: '11111111-1111-1111-1111-111111111111',
       ingestId: 'takenos:1',
@@ -969,6 +987,7 @@ test('cancel callback deletes the pending ingestion without mapping or expense w
   const events = [];
   const composer = new Composer();
   registerMerchantMappingHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     getPendingIngestion: async (id) => id === pendingId ? {
       id: pendingId, merchant: 'ARTISTA DE CAFE', status: 'pending',
     } : null,
@@ -993,6 +1012,7 @@ test('cancel callback rejects stale pending rows without deleting or processing'
   const replies = [];
   const composer = new Composer();
   registerMerchantMappingHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     getPendingIngestion: async () => ({
       id: '11111111-1111-1111-1111-111111111111',
       merchant: 'ARTISTA DE CAFE',
@@ -1022,6 +1042,7 @@ test('rejects a stale selected budget without changing mapping or pending rows',
   const replies = [];
   const composer = new Composer();
   registerMerchantMappingHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     getPendingIngestion: async () => ({
       id: '11111111-1111-1111-1111-111111111111',
       merchant: 'ARTISTA DE CAFE',
@@ -1052,6 +1073,7 @@ test('rejects an already-processed pending row without writing again', async () 
   const replies = [];
   const composer = new Composer();
   registerMerchantMappingHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     getPendingIngestion: async () => ({
       id: '11111111-1111-1111-1111-111111111111',
       merchant: 'ARTISTA DE CAFE',
@@ -1083,6 +1105,7 @@ test('reports pending merchant processing failures', async () => {
   const reports = [];
   const composer = new Composer();
   registerMerchantMappingHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     getPendingIngestion: async () => ({
       id: '11111111-1111-1111-1111-111111111111',
       merchant: 'ARTISTA DE CAFE',
@@ -1119,6 +1142,7 @@ test('a non-owner mapping callback replies Unauthorized before any storage acces
     return next();
   });
   registerMerchantMappingHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     getPendingIngestion: async () => assert.fail('must not read storage'),
   });
   await composer.middleware()({
@@ -1143,6 +1167,7 @@ test('a non-owner cancel callback replies Unauthorized before any storage access
     return next();
   });
   registerMerchantMappingHandlers(composer, {
+    readBudgetProgressLines: noBudgetProgress,
     getPendingIngestion: async () => assert.fail('must not read storage'),
     cancelPendingIngestion: async () => assert.fail('must not delete storage'),
   });
@@ -1157,4 +1182,167 @@ test('a non-owner cancel callback replies Unauthorized before any storage access
     reply: async (text) => replies.push(text),
   }, () => assert.fail('authorization must short-circuit callback handlers'));
   assert.deepEqual(replies, ['Unauthorized']);
+});
+
+test('budget progress shows the share left in the category and the total spent', () => {
+  assert.equal(
+    formatBudgetProgress({
+      budgetName: 'Restaurants', budgetAmount: 150, budgetSpent: 14.66, totalBudget: 2100, totalSpent: 75.42,
+    }),
+    'Restaurants: $14.66 de $150.00 · te queda 90%\nTotal: $75.42 de $2100.00 (4%)',
+  );
+});
+
+test('budget progress shows the overspend instead of a negative share', () => {
+  assert.equal(
+    formatBudgetProgress({
+      budgetName: 'Restaurants', budgetAmount: 150, budgetSpent: 162, totalBudget: 2100, totalSpent: 1240,
+    }),
+    'Restaurants: $162.00 de $150.00 · te pasaste $12.00\nTotal: $1240.00 de $2100.00 (59%)',
+  );
+  assert.match(
+    formatBudgetProgress({ budgetName: 'Work', budgetAmount: 0, budgetSpent: 5, totalBudget: 0, totalSpent: 5 }),
+    /^Work: \$5\.00 de \$0\.00 · te pasaste \$5\.00\nTotal: \$5\.00 de \$0\.00$/,
+  );
+});
+
+test('the period starts on the latest salary and falls back to the configured payday', async () => {
+  assert.equal(await resolvePeriodStart({ getLatestSalaryDate: async () => '2026-12-11' }), '2026-12-11');
+
+  const previousPayDay = process.env.PAY_DATE_DAY;
+  process.env.PAY_DATE_DAY = '7';
+  try {
+    const fallback = await resolvePeriodStart({
+      getLatestSalaryDate: async () => null,
+      now: new Date(2026, 11, 11),
+    });
+    assert.deepEqual(fallback, new Date(2026, 11, 7));
+  } finally {
+    if (previousPayDay === undefined) delete process.env.PAY_DATE_DAY;
+    else process.env.PAY_DATE_DAY = previousPayDay;
+  }
+});
+
+test('budget progress lines read the category from the salary period start', async () => {
+  const reads = [];
+  const lines = await readBudgetProgressLines('budget-1', {
+    getLatestSalaryDate: async () => '2026-12-11',
+    getBudgetProgress: async (...args) => {
+      reads.push(args);
+      return { budgetName: 'Coffee', budgetAmount: 150, budgetSpent: 15, totalBudget: 2100, totalSpent: 210 };
+    },
+  });
+
+  assert.deepEqual(reads, [['budget-1', '2026-12-11']]);
+  assert.equal(lines, '\nCoffee: $15.00 de $150.00 · te queda 90%\nTotal: $210.00 de $2100.00 (10%)');
+});
+
+test('budget progress lines are empty for Investments', async () => {
+  const lines = await readBudgetProgressLines('budget-1', {
+    getLatestSalaryDate: async () => '2026-12-11',
+    getBudgetProgress: async () => ({
+      budgetName: 'Investments', budgetAmount: 2050, budgetSpent: 0, totalBudget: 2100, totalSpent: 0,
+    }),
+  });
+
+  assert.equal(lines, '');
+});
+
+test('a failed progress read is reported and leaves the saved expense confirmation intact', async () => {
+  const reports = [];
+  const replies = [];
+  await handleExpenseMessage({
+    message: { text: '14 ice cream | Restaurants' },
+    reply: async (...args) => replies.push(args),
+  }, {
+    findBudgetId: async () => 'budget-1',
+    createExpenseAndGetTotalToday: async () => ({ expenseId: 'expense-1', totalToday: 74.76 }),
+    readBudgetProgressLines: (budgetId, options) => readBudgetProgressLines(budgetId, {
+      ...options,
+      getLatestSalaryDate: async () => '2026-12-11',
+      getBudgetProgress: async () => { throw new Error('database down'); },
+    }),
+    reportOperation: (report) => reports.push(report),
+  });
+
+  assert.equal(replies[0][0], 'Cargado ✓\nConsumo de hoy: $74.76');
+  assert.deepEqual(reports, [{ operation: 'budget_progress', outcome: 'failure' }]);
+});
+
+test('an expense confirmation shows budget progress between the category and the daily total', async () => {
+  const replies = [];
+  await handleExpenseMessage({
+    message: { text: '14 ice cream' },
+    reply: async (...args) => replies.push(args),
+  }, {
+    findLearnedBudget: async () => ({ id: 'budget-1', name: 'Restaurants' }),
+    createExpenseAndGetTotalToday: async () => ({ expenseId: 'expense-1', totalToday: 75.42 }),
+    readBudgetProgressLines: async (budgetId) => {
+      assert.equal(budgetId, 'budget-1');
+      return '\nRestaurants: $14.66 de $150.00 · te queda 90%\nTotal: $75.42 de $2100.00 (4%)';
+    },
+  });
+
+  assert.equal(
+    replies[0][0],
+    'Cargado ✓\nCategoría: Restaurants\nRestaurants: $14.66 de $150.00 · te queda 90%\n' +
+      'Total: $75.42 de $2100.00 (4%)\nConsumo de hoy: $75.42',
+  );
+});
+
+test('only a declined extraordinary confirmation shows budget progress', async () => {
+  const replies = [];
+  const composer = new Composer();
+  registerExtraordinaryExpenseConfirmationHandlers(composer, {
+    readBudgetProgressLines: async () => '\nTravel: $151.00 de $300.00 · te queda 50%\nTotal: $151.00 de $2100.00 (7%)',
+    createExpenseAndGetTotalToday: async () => ({ expenseId: 'expense-1', totalToday: 151 }),
+  });
+
+  for (const answer of ['Sí', 'No']) {
+    const prompts = [];
+    await handleExpenseMessage({
+      message: { text: '151 hotel | Travel' },
+      reply: async (...args) => prompts.push(args),
+    }, { findBudgetId: async () => 'budget-1' });
+    const button = prompts[0][1].reply_markup.inline_keyboard.flat().find(({ text }) => text === answer);
+    await composer.middleware()({
+      update: { callback_query: { data: button.callback_data } },
+      callbackQuery: { data: button.callback_data },
+      answerCallbackQuery: async () => {},
+      reply: async (...args) => replies.push(args),
+    }, () => assert.fail('extraordinary confirmation must short-circuit'));
+  }
+
+  assert.equal(replies[0][0], 'Cargado ✓\nConsumo de hoy: $151.00');
+  assert.equal(
+    replies[1][0],
+    'Cargado ✓\nTravel: $151.00 de $300.00 · te queda 50%\nTotal: $151.00 de $2100.00 (7%)\nConsumo de hoy: $151.00',
+  );
+});
+
+test('an ingested expense confirmation reads progress for its budget', async () => {
+  const sent = [];
+  const notify = createIngestedExpenseNotifier({
+    ownerId: 42,
+    sendMessage: async (...args) => { sent.push(args); },
+    readBudgetProgressLines: async (budgetId) => {
+      assert.equal(budgetId, 'transport');
+      return '\nTransport: $12.50 de $220.00 · te queda 94%\nTotal: $32.75 de $2100.00 (2%)';
+    },
+  });
+
+  await notify({
+    expenseId: 'expense-1',
+    description: 'Uber Pay',
+    amount: 12.5,
+    budgetId: 'transport',
+    budgetName: 'Transport',
+    totalToday: 32.75,
+  });
+
+  assert.equal(
+    sent[0][1],
+    'Cargado ✓\nUber Pay: $12.50\nCategoría: Transport\nTransport: $12.50 de $220.00 · te queda 94%\n' +
+      'Total: $32.75 de $2100.00 (2%)\nConsumo de hoy: $32.75',
+  );
 });

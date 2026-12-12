@@ -162,6 +162,7 @@ async function ingestPurchase(purchase, id, dependencies) {
           expenseId: result.expenseId,
           description: purchase.merchant,
           amount: purchase.amount,
+          budgetId: budget.id,
           budgetName: budget.name,
           totalToday: result.totalToday,
         });
