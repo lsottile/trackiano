@@ -5,6 +5,7 @@ import { Composer } from 'grammy';
 import {
   createMerchantSelectionPromptSender,
   createIngestedExpenseNotifier,
+  createTimedMessageHandler,
   decodeExtraordinaryExpenseCallback,
   decodeExpenseCallback,
   decodeIncomeCallback,
@@ -23,6 +24,29 @@ import {
   registerExtraordinaryExpenseConfirmationHandlers,
   startBot,
 } from '../src/bot.js';
+
+test('timed message handler logs Telegram queue lag and handler duration', async () => {
+  const clock = [10_500, 12_000];
+  const entries = [];
+  const timed = createTimedMessageHandler(async () => 'replied', {
+    now: () => clock.shift(),
+    log: (entry) => entries.push(entry),
+  });
+
+  assert.equal(await timed({ message: { date: 7, text: '14 ice cream' } }), 'replied');
+  assert.deepEqual(entries, [{ operation: 'text_message', queueLagMs: 3_500, handlerMs: 1_500 }]);
+});
+
+test('timed message handler still logs when the handler throws', async () => {
+  const entries = [];
+  const timed = createTimedMessageHandler(async () => { throw new Error('boom'); }, {
+    now: () => 1_000,
+    log: (entry) => entries.push(entry),
+  });
+
+  await assert.rejects(timed({ message: { date: 1 } }), /boom/);
+  assert.equal(entries.length, 1);
+});
 
 test('bot startup preflight runs before construction and polling', async () => {
   const events = [];
