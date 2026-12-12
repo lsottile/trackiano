@@ -108,6 +108,11 @@ export function createPostgresRepository(database, {
     return money(result.rows[0]?.total ?? 0);
   }
 
+  // A period start is either an app-local 'YYYY-MM-DD' (salary date) or a Date.
+  function toAppDate(value) {
+    return typeof value === 'string' ? value : formatDateInTimeZone(value, timeZone);
+  }
+
   return {
     formatAppDate(date = new Date()) {
       return formatDateInTimeZone(date, timeZone);
@@ -207,9 +212,52 @@ export function createPostgresRepository(database, {
          WHERE user_id = $1 AND budget_id = $2
             AND expense_date >= $3 AND deleted_at IS NULL
             AND is_extraordinary = FALSE`,
-        [userId, categoryId, formatDateInTimeZone(periodStart, timeZone)],
+        [userId, categoryId, toAppDate(periodStart)],
       );
       return money(result.rows[0]?.total ?? 0);
+    },
+
+    async getLatestSalaryDate() {
+      const userId = await getUserId();
+      const result = await database.query(
+        `SELECT MAX(income_date)::text AS salary_date
+         FROM incomes
+         WHERE user_id = $1 AND deleted_at IS NULL
+           AND lower(split_part(btrim(description), ' ', 1)) IN ('sueldo', 'salary')`,
+        [userId],
+      );
+      return result.rows[0]?.salary_date ?? null;
+    },
+
+    async getBudgetProgress(budgetId, periodStart) {
+      const userId = await getUserId();
+      const result = await database.query(
+        `SELECT b.name, b.amount,
+           (SELECT COALESCE(SUM(e.amount), 0)
+            FROM expenses AS e
+            WHERE e.user_id = $1 AND e.budget_id = b.id AND e.expense_date >= $3
+              AND e.deleted_at IS NULL AND e.is_extraordinary = FALSE) AS budget_spent,
+           (SELECT COALESCE(SUM(t.amount), 0)
+            FROM budgets AS t
+            WHERE t.user_id = $1 AND lower(t.name) <> 'investments') AS total_budget,
+           (SELECT COALESCE(SUM(e.amount), 0)
+            FROM expenses AS e
+            JOIN budgets AS t ON t.id = e.budget_id AND t.user_id = e.user_id
+            WHERE e.user_id = $1 AND e.expense_date >= $3 AND e.deleted_at IS NULL
+              AND e.is_extraordinary = FALSE AND lower(t.name) <> 'investments') AS total_spent
+         FROM budgets AS b
+         WHERE b.id = $2 AND b.user_id = $1`,
+        [userId, budgetId, toAppDate(periodStart)],
+      );
+      const row = result.rows[0];
+      if (!row) return null;
+      return {
+        budgetName: row.name,
+        budgetAmount: money(row.amount),
+        budgetSpent: money(row.budget_spent),
+        totalBudget: money(row.total_budget),
+        totalSpent: money(row.total_spent),
+      };
     },
 
     async getExpensesInRange(start, end, { maxAmount = null, includeExtraordinary = false } = {}) {
@@ -382,7 +430,7 @@ export function createPostgresRepository(database, {
             AND expense_date >= $3 AND deleted_at IS NULL
             AND is_extraordinary = FALSE
          ORDER BY expense_date DESC, created_at DESC`,
-        [userId, categoryId, formatDateInTimeZone(periodStart, timeZone)],
+        [userId, categoryId, toAppDate(periodStart)],
       );
       return result.rows.map((row) => ({
         description: row.description,

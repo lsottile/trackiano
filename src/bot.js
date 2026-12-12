@@ -17,6 +17,8 @@ import {
   getMonthlyExpenses,
   getCategoryExpenses,
   getPeriodSpent,
+  getLatestSalaryDate,
+  getBudgetProgress,
   createBudget,
   deleteExpense,
   deleteIncome,
@@ -60,6 +62,44 @@ function resolveWebAppPort() {
 
 function defaultOperationReporter({ operation }) {
   console.error(JSON.stringify({ operation, outcome: "failure" }));
+}
+
+// The period starts on the latest recorded salary; PAY_DATE_DAY is only the fallback.
+export async function resolvePeriodStart({
+  getLatestSalaryDate: readSalaryDate = getLatestSalaryDate,
+  now = new Date(),
+} = {}) {
+  return (await readSalaryDate()) ?? getPeriodStart(now);
+}
+
+export function formatBudgetProgress({ budgetName, budgetAmount, budgetSpent, totalBudget, totalSpent }) {
+  const remaining = roundMoney(budgetAmount - budgetSpent);
+  const budgetStatus = remaining < 0
+    ? `te pasaste $${formatMoney(-remaining)}`
+    : `te queda ${budgetAmount > 0 ? Math.round((remaining / budgetAmount) * 100) : 0}%`;
+  const totalShare = totalBudget > 0 ? ` (${Math.round((totalSpent / totalBudget) * 100)}%)` : "";
+  return `${budgetName}: $${formatMoney(budgetSpent)} de $${formatMoney(budgetAmount)} · ${budgetStatus}\n` +
+    `Total: $${formatMoney(totalSpent)} de $${formatMoney(totalBudget)}${totalShare}`;
+}
+
+// The expense is already saved: a failed progress read is reported but must not turn the confirmation into an error.
+export async function readBudgetProgressLines(budgetId, {
+  getBudgetProgress: readProgress = getBudgetProgress,
+  getLatestSalaryDate: readSalaryDate = getLatestSalaryDate,
+  reportOperation = defaultOperationReporter,
+} = {}) {
+  try {
+    const progress = await readProgress(
+      budgetId,
+      await resolvePeriodStart({ getLatestSalaryDate: readSalaryDate }),
+    );
+    // Investments is savings, not spending, so it has no progress to show.
+    if (!progress || progress.budgetName.toLowerCase() === "investments") return "";
+    return `\n${formatBudgetProgress(progress)}`;
+  } catch {
+    await reportFailure(reportOperation, "budget_progress");
+    return "";
+  }
 }
 
 export async function reportFailure(reporter, operation) {
@@ -210,11 +250,18 @@ export function createMerchantSelectionPromptSender({
 export function createIngestedExpenseNotifier({
   ownerId = OWNER_ID,
   sendMessage = (...args) => new Api(process.env.TELEGRAM_TOKEN).sendMessage(...args),
+  readBudgetProgressLines: readProgressLines = readBudgetProgressLines,
 } = {}) {
-  return async ({ expenseId, description, amount, budgetName, totalToday }) =>
+  return async ({ expenseId, description, amount, budgetId, budgetName, totalToday }) =>
     sendMessage(
       ownerId,
-      formatIngestedExpenseConfirmation({ description, amount, budgetName, totalToday }),
+      formatIngestedExpenseConfirmation({
+        description,
+        amount,
+        budgetName,
+        totalToday,
+        progressLines: await readProgressLines(budgetId),
+      }),
       expenseActionKeyboard(expenseId),
     );
 }
@@ -224,9 +271,10 @@ export function formatIngestedExpenseConfirmation({
   amount,
   budgetName,
   totalToday,
+  progressLines = "",
 }) {
   return `Cargado ✓\n${description}: $${formatMoney(amount)}\n` +
-    `Categoría: ${budgetName}\nConsumo de hoy: $${formatMoney(totalToday)}`;
+    `Categoría: ${budgetName}${progressLines}\nConsumo de hoy: $${formatMoney(totalToday)}`;
 }
 
 export async function processPendingExpense(pending, budget, dependencies) {
@@ -250,6 +298,7 @@ export function registerMerchantMappingHandlers(composer, {
   createIngestedExpenseAndGetTotalToday: writeExpense = createIngestedExpenseAndGetTotalToday,
   markPendingIngestionProcessed: markProcessed = markPendingIngestionProcessed,
   cancelPendingIngestion: cancelPending = cancelPendingIngestion,
+  readBudgetProgressLines: readProgressLines = readBudgetProgressLines,
   reportOperation = defaultOperationReporter,
 } = {}) {
   return composer.on("callback_query:data", async (ctx, next) => {
@@ -290,6 +339,7 @@ export function registerMerchantMappingHandlers(composer, {
           amount: pending.amount,
           budgetName: budget.name,
           totalToday: result.totalToday,
+          progressLines: await readProgressLines(budget.id),
         }),
         expenseActionKeyboard(result.expenseId),
       );
@@ -378,6 +428,7 @@ export function registerIncomeActionHandlers(composer, {
 
 export function registerExtraordinaryExpenseConfirmationHandlers(composer, {
   createExpenseAndGetTotalToday: writeExpense = createExpenseAndGetTotalToday,
+  readBudgetProgressLines: readProgressLines = readBudgetProgressLines,
   reportOperation = defaultOperationReporter,
 } = {}) {
   return composer.on("callback_query:data", async (ctx, next) => {
@@ -395,8 +446,12 @@ export function registerExtraordinaryExpenseConfirmationHandlers(composer, {
         isExtraordinary: callback.action === "confirm",
       });
       pendingExtraordinaryExpenseConfirmations.delete(callback.confirmationId);
+      // Extraordinary expenses are left out of the budget numbers, so they show none.
+      const progressLines = callback.action === "confirm"
+        ? ""
+        : await readProgressLines(pending.expense.budgetId);
       return ctx.reply(
-        `Cargado ✓\nConsumo de hoy: $${formatMoney(totalToday)}`,
+        `Cargado ✓${progressLines}\nConsumo de hoy: $${formatMoney(totalToday)}`,
         expenseActionKeyboard(expenseId, { isExtraordinary: callback.action === "confirm" }),
       );
     } catch {
@@ -453,7 +508,7 @@ bot.command("balance", async (ctx) => {
   );
   if (!budget) return ctx.reply(`Category '${category}' not found.`);
 
-  const spent = await getPeriodSpent(budget.id, getPeriodStart());
+  const spent = await getPeriodSpent(budget.id, await resolvePeriodStart());
   const remaining = budget.amount - spent;
   return ctx.reply(
     `${budget.name}\nBudget: $${formatMoney(budget.amount)}\n` +
@@ -508,6 +563,7 @@ bot.command("target", handleTargetCommand);
 
 export async function handleBudget(ctx, {
   getBudgets: readBudgets = getBudgets,
+  getLatestSalaryDate: readSalaryDate = getLatestSalaryDate,
 } = {}) {
   const parts = ctx.match.trim().split(/\s+/);
   if (!parts[0]) return ctx.reply("Usage: /budget <category> [detail]");
@@ -524,8 +580,9 @@ export async function handleBudget(ctx, {
   );
   if (!budget) return ctx.reply(`Category '${categoryName}' not found.`);
 
+  const periodStart = await resolvePeriodStart({ getLatestSalaryDate: readSalaryDate });
   if (isDetail) {
-    const expenses = await getCategoryExpenses(budget.id, getPeriodStart());
+    const expenses = await getCategoryExpenses(budget.id, periodStart);
     if (!expenses.length)
       return ctx.reply(`No expenses in ${budget.name} this period.`);
     const lines = expenses
@@ -533,7 +590,7 @@ export async function handleBudget(ctx, {
       .join("\n");
     return ctx.reply(`${budget.name} — detail:\n${lines}`);
   } else {
-    const spent = await getPeriodSpent(budget.id, getPeriodStart());
+    const spent = await getPeriodSpent(budget.id, periodStart);
     const remaining = budget.amount - spent;
     const days = daysUntilPayday();
     const dailyAllowance = roundMoney(remaining / days);
@@ -566,6 +623,7 @@ export async function handleExpenseMessage(ctx, {
   selectTopCandidate: selectCandidate = selectTopCandidate,
   createExpenseAndGetTotalToday: writeExpense = createExpenseAndGetTotalToday,
   createIncome: saveIncome = createIncome,
+  readBudgetProgressLines: readProgressLines = readBudgetProgressLines,
   reportOperation = defaultOperationReporter,
 } = {}) {
   try {
@@ -665,8 +723,9 @@ export async function handleExpenseMessage(ctx, {
     const categoryLine = inferredCategoryName
       ? `\nCategoría: ${inferredCategoryName}`
       : "";
+    const progressLines = await readProgressLines(budgetId, { reportOperation });
     return ctx.reply(
-      `Cargado ✓${categoryLine}\nConsumo de hoy: $${formatMoney(totalToday)}`,
+      `Cargado ✓${categoryLine}${progressLines}\nConsumo de hoy: $${formatMoney(totalToday)}`,
       expenseActionKeyboard(expenseId, { isExtraordinary: isInvestment }),
     );
   } catch (err) {
