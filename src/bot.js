@@ -681,7 +681,26 @@ export async function handleExpenseMessage(ctx, {
   }
 }
 
-bot.on("message:text", handleExpenseMessage);
+export function createTimedMessageHandler(handler, {
+  now = Date.now,
+  log = (entry) => console.info(JSON.stringify(entry)),
+} = {}) {
+  return async (ctx) => {
+    const startedAt = now();
+    try {
+      return await handler(ctx);
+    } finally {
+      // message.date has 1-second resolution, so queueLagMs is accurate to about ±1000ms.
+      log({
+        operation: "text_message",
+        queueLagMs: startedAt - ctx.message.date * 1000,
+        handlerMs: now() - startedAt,
+      });
+    }
+  };
+}
+
+bot.on("message:text", createTimedMessageHandler(handleExpenseMessage));
 
 export async function startBot({
   preflight = () => { assertRuntimeAndBackend(); assertRuntimeEnvironment(); },
